@@ -13,11 +13,12 @@ class Usuario {
 
     public function listar($busqueda = '', $tipo = '', $sectorId = '', $categoria = '', $rolId = '', $limit = 50, $offset = 0, $activo = '') {
         $sql = "SELECT u.id, u.legacy_id, u.username, u.password, u.password_plain, u.nombre_completo, u.email, 
-                       u.categoria_usuario, u.tipo, u.permisos_legacy, u.cod_client, u.nro_sucursal, u.nro_sucurs, u.legajo, u.cod_vendedor, u.activo, 
+                       u.categoria_usuario, u.tipo, u.permisos_legacy, u.cod_client, u.nro_sucursal, u.nro_sucurs, u.legajo, u.cod_vendedor, u.is_outlet, u.activo, 
                        u.sector_id, u.subsector_id, u.rol_id, u.ultimo_login, u.created_at,
                        u.usuario_tango,
                        u.relevamiento_estado, u.relevamiento_obs, u.relevamiento_usuario, u.relevamiento_fecha,
-                       s.nombre as sector_nombre, sub.nombre as subsector_nombre, r.nombre as rol_nombre
+                       s.nombre as sector_nombre, sub.nombre as subsector_nombre, r.nombre as rol_nombre,
+                       (SELECT COUNT(*) FROM FP_USUARIO_PERMISO up WHERE up.usuario_id = u.id AND (up.fecha_hasta IS NULL OR up.fecha_hasta >= CAST(GETDATE() AS DATE))) as cant_excepciones
                 FROM FP_SOF_USUARIOS u
                 LEFT JOIN FP_SECTORES s ON s.id = u.sector_id
                 LEFT JOIN FP_SUBSECTORES sub ON sub.id = u.subsector_id
@@ -158,8 +159,8 @@ class Usuario {
     public function crearUsuario($datos) {
         $sql = "INSERT INTO FP_SOF_USUARIOS (
             username, password, password_plain, nombre_completo, email, categoria_usuario, tipo,
-            sector_id, subsector_id, rol_id, cod_client, nro_sucursal, nro_sucurs, legajo, cod_vendedor, usuario_tango, activo, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, GETDATE())";
+            sector_id, subsector_id, rol_id, cod_client, nro_sucursal, nro_sucurs, legajo, cod_vendedor, usuario_tango, is_outlet, activo, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, GETDATE())";
 
         $pass = trim($datos['password'] ?? '123456');
         $categoria = trim($datos['categoria_usuario'] ?? 'PERSONAL');
@@ -169,6 +170,7 @@ class Usuario {
         $codVend = !empty($datos['cod_vendedor']) ? trim($datos['cod_vendedor']) : null;
         $tipo = !empty($datos['tipo']) ? trim($datos['tipo']) : $categoria;
         $usuarioTango = !empty($datos['usuario_tango']) ? trim($datos['usuario_tango']) : null;
+        $isOutlet = !empty($datos['is_outlet']) ? 1 : 0;
 
         $nroSucurs = !empty($datos['nro_sucurs']) ? trim($datos['nro_sucurs']) : null;
         $legajo = !empty($datos['legajo']) ? (int)$datos['legajo'] : null;
@@ -190,6 +192,7 @@ class Usuario {
             $legajo,
             $codVend,
             $usuarioTango,
+            $isOutlet,
             isset($datos['activo']) ? (int)$datos['activo'] : 1
         ];
 
@@ -209,6 +212,7 @@ class Usuario {
         $codVend = !empty($datos['cod_vendedor']) ? trim($datos['cod_vendedor']) : null;
         $tipo = !empty($datos['tipo']) ? trim($datos['tipo']) : $categoria;
         $usuarioTango = !empty($datos['usuario_tango']) ? trim($datos['usuario_tango']) : null;
+        $isOutlet = !empty($datos['is_outlet']) ? 1 : 0;
 
         $nroSucurs = !empty($datos['nro_sucurs']) ? trim($datos['nro_sucurs']) : null;
         $legajo = !empty($datos['legajo']) ? (int)$datos['legajo'] : null;
@@ -228,6 +232,7 @@ class Usuario {
                 legajo = ?,
                 cod_vendedor = ?,
                 usuario_tango = ?,
+                is_outlet = ?,
                 activo = ?,
                 updated_at = GETDATE()";
         
@@ -246,6 +251,7 @@ class Usuario {
             $legajo,
             $codVend,
             $usuarioTango,
+            $isOutlet,
             isset($datos['activo']) ? (int)$datos['activo'] : 1
         ];
 
@@ -269,6 +275,7 @@ class Usuario {
     }
 
     public function eliminarUsuario($id) {
+        @sqlsrv_query($this->db, "DELETE FROM FP_USUARIO_PERMISO WHERE usuario_id = ?", [(int)$id]);
         $sql = "DELETE FROM FP_SOF_USUARIOS WHERE id = ?";
         $stmt = sqlsrv_query($this->db, $sql, [(int)$id]);
         if ($stmt === false) {

@@ -985,7 +985,8 @@ class Estructura {
 
         sqlsrv_begin_transaction($this->db);
         try {
-            // Eliminar asignaciones de permisos a roles
+            // Eliminar excepciones individuales y asignaciones de permisos a roles
+            @sqlsrv_query($this->db, "DELETE FROM FP_USUARIO_PERMISO WHERE permiso_id IN (SELECT id FROM FP_PERMISOS WHERE modulo_id = ?)", [$id]);
             sqlsrv_query($this->db, "DELETE FROM FP_ROL_PERMISO WHERE permiso_id IN (SELECT id FROM FP_PERMISOS WHERE modulo_id = ?)", [$id]);
             // Eliminar permisos
             sqlsrv_query($this->db, "DELETE FROM FP_PERMISOS WHERE modulo_id = ?", [$id]);
@@ -1084,6 +1085,7 @@ class Estructura {
 
         sqlsrv_begin_transaction($this->db);
         try {
+            @sqlsrv_query($this->db, "DELETE FROM FP_USUARIO_PERMISO WHERE permiso_id = ?", [$permisoId]);
             sqlsrv_query($this->db, "DELETE FROM FP_ROL_PERMISO WHERE permiso_id = ?", [$permisoId]);
             sqlsrv_query($this->db, "DELETE FROM FP_PERMISOS WHERE id = ?", [$permisoId]);
             sqlsrv_commit($this->db);
@@ -1304,6 +1306,276 @@ class Estructura {
             }
         }
         return $res;
+    }
+
+    // ==================== EXCEPCIONES DE PERMISOS POR USUARIO ====================
+
+    public function contarExcepcionesUsuario($usuarioId) {
+        $usuarioId = (int)$usuarioId;
+        if ($usuarioId <= 0) return 0;
+        $sql = "SELECT COUNT(*) as total
+                FROM FP_USUARIO_PERMISO
+                WHERE usuario_id = ?
+                  AND (fecha_hasta IS NULL OR fecha_hasta >= CAST(GETDATE() AS DATE))";
+        $stmt = @sqlsrv_query($this->db, $sql, [$usuarioId]);
+        if ($stmt && ($r = sqlsrv_fetch_array($stmt, SQLSRV_FETCH_ASSOC))) {
+            return (int)($r['total'] ?? 0);
+        }
+        return 0;
+    }
+
+    public function obtenerExcepcionesUsuario($usuarioId) {
+        $usuarioId = (int)$usuarioId;
+        if ($usuarioId <= 0) return null;
+
+        $sqlUser = "SELECT u.id, u.username, u.nombre_completo, u.rol_id, u.sector_id, u.subsector_id, u.activo,
+                           r.nombre as rol_nombre, r.codigo as rol_codigo, r.es_admin as rol_es_admin,
+                           s.nombre as sector_nombre, sub.nombre as subsector_nombre
+                    FROM FP_SOF_USUARIOS u
+                    LEFT JOIN FP_ROLES_PERMISOS_MAP r ON r.id = u.rol_id
+                    LEFT JOIN FP_SECTORES s ON s.id = u.sector_id
+                    LEFT JOIN FP_SUBSECTORES sub ON sub.id = u.subsector_id
+                    WHERE u.id = ?";
+        $stmtUser = sqlsrv_query($this->db, $sqlUser, [$usuarioId]);
+        $usuario = $stmtUser ? sqlsrv_fetch_array($stmtUser, SQLSRV_FETCH_ASSOC) : null;
+        if (!$usuario) return null;
+
+        $rolId = (int)($usuario['rol_id'] ?? 0);
+        $esAdminRol = !empty($usuario['rol_es_admin']) || $rolId === 1 || strtoupper(trim($usuario['username'] ?? '')) === 'FRANCOPERTUS';
+        $usuario['es_admin_total'] = $esAdminRol;
+
+        // Permisos heredados del rol
+        $permisosRolMap = [];
+        if ($rolId > 0) {
+            $stmtRP = sqlsrv_query($this->db, "SELECT permiso_id FROM FP_ROL_PERMISO WHERE rol_id = ?", [$rolId]);
+            if ($stmtRP) {
+                while ($r = sqlsrv_fetch_array($stmtRP, SQLSRV_FETCH_ASSOC)) {
+                    $permisosRolMap[(int)$r['permiso_id']] = true;
+                }
+            }
+        }
+
+        // Excepciones actuales del usuario (incluyendo vencidas para visibilidad y limpieza)
+        $hoy = date('Y-m-d');
+        $excepcionesMap = [];
+        $excepcionesLista = [];
+        $sqlEx = "SELECT up.id, up.usuario_id, up.permiso_id, up.tipo, up.motivo, up.fecha_hasta, up.creado_por, up.created_at,
+                         p.clave, p.nombre as permiso_nombre, p.descripcion as permiso_desc,
+                         m.id as modulo_id, m.codigo as modulo_codigo, m.nombre as modulo_nombre, m.icono as modulo_icono, m.color as modulo_color
+                  FROM FP_USUARIO_PERMISO up
+                  INNER JOIN FP_PERMISOS p ON p.id = up.permiso_id
+                  INNER JOIN FP_MODULOS m ON m.id = p.modulo_id
+                  WHERE up.usuario_id = ?
+                  ORDER BY CASE WHEN up.fecha_hasta IS NULL OR up.fecha_hasta >= CAST(GETDATE() AS DATE) THEN 0 ELSE 1 END, up.created_at DESC";
+        $stmtEx = sqlsrv_query($this->db, $sqlEx, [$usuarioId]);
+        if ($stmtEx) {
+            while ($r = sqlsrv_fetch_array($stmtEx, SQLSRV_FETCH_ASSOC)) {
+                $fechaHastaStr = null;
+                if ($r['fecha_hasta'] instanceof \DateTimeInterface) {
+                    $fechaHastaStr = $r['fecha_hasta']->format('Y-m-d');
+                } elseif (!empty($r['fecha_hasta'])) {
+                    $fechaHastaStr = substr((string)$r['fecha_hasta'], 0, 10);
+                }
+                $createdStr = null;
+                if ($r['created_at'] instanceof \DateTimeInterface) {
+                    $createdStr = $r['created_at']->format('d/m/Y H:i');
+                } elseif (!empty($r['created_at'])) {
+                    $createdStr = (string)$r['created_at'];
+                }
+
+                $vencida = ($fechaHastaStr !== null && $fechaHastaStr < $hoy);
+                $clave = (string)($r['clave'] ?? '');
+                $categoriaPermiso = 'PERMISO';
+                if (strpos($clave, 'hub.app.') === 0) $categoriaPermiso = 'HUB_APP';
+                elseif (strpos($clave, 'hub.acceso.') === 0) $categoriaPermiso = 'ACCESO_RAPIDO';
+
+                $item = [
+                    'id' => (int)$r['id'],
+                    'permiso_id' => (int)$r['permiso_id'],
+                    'tipo' => strtoupper(trim((string)$r['tipo'])),
+                    'motivo' => (string)($r['motivo'] ?? ''),
+                    'fecha_hasta' => $fechaHastaStr,
+                    'vencida' => $vencida,
+                    'creado_por' => (string)($r['creado_por'] ?? ''),
+                    'created_at' => $createdStr,
+                    'clave' => $clave,
+                    'permiso_nombre' => (string)($r['permiso_nombre'] ?? ''),
+                    'modulo_id' => (int)$r['modulo_id'],
+                    'modulo_codigo' => (string)($r['modulo_codigo'] ?? ''),
+                    'modulo_nombre' => (string)($r['modulo_nombre'] ?? ''),
+                    'modulo_icono' => (string)($r['modulo_icono'] ?? 'fa-cube'),
+                    'modulo_color' => (string)($r['modulo_color'] ?? ''),
+                    'categoria_permiso' => $categoriaPermiso,
+                ];
+                $excepcionesMap[(int)$r['permiso_id']] = $item;
+                $excepcionesLista[] = $item;
+            }
+        }
+
+        // Apps del Hub
+        $appsHub = [];
+        foreach ($this->listarModulosHub() as $m) {
+            $pId = (int)($m['permiso_id'] ?? 0);
+            if ($pId <= 0) continue;
+            $appsHub[] = [
+                'modulo_id' => (int)$m['id'],
+                'codigo' => $m['codigo'],
+                'nombre' => $m['nombre'],
+                'categoria' => $m['categoria'],
+                'ruta_url' => $m['ruta_url'],
+                'icono' => $m['icono'] ?: 'fa-cube',
+                'color' => $m['color'] ?: '',
+                'permiso_id' => $pId,
+                'permiso_clave' => $m['permiso_clave'],
+                'heredado_rol' => $esAdminRol || isset($permisosRolMap[$pId]),
+                'excepcion' => $excepcionesMap[$pId] ?? null,
+            ];
+        }
+
+        // Accesos Rápidos del Hub
+        $accesosRapidos = [];
+        foreach ($this->listarAccesosRapidos() as $a) {
+            $pId = (int)($a['permiso_id'] ?? 0);
+            if ($pId <= 0) continue;
+            $accesosRapidos[] = [
+                'modulo_id' => (int)$a['id'],
+                'codigo' => $a['codigo'],
+                'nombre' => $a['nombre'],
+                'ruta_url' => $a['ruta_url'],
+                'icono' => $a['icono'] ?: 'fa-bolt',
+                'color' => $a['color'] ?: '',
+                'permiso_id' => $pId,
+                'permiso_clave' => $a['permiso_clave'],
+                'heredado_rol' => $esAdminRol || isset($permisosRolMap[$pId]),
+                'excepcion' => $excepcionesMap[$pId] ?? null,
+            ];
+        }
+
+        // Permisos granulares por módulo (NODO, Cashflow, Centralizadores, etc.)
+        $modulosPermisos = [];
+        $sqlModP = "SELECT m.id as modulo_id, m.codigo as modulo_codigo, m.nombre as modulo_nombre, m.icono as modulo_icono,
+                           p.id as permiso_id, p.clave, p.nombre as permiso_nombre, p.descripcion
+                    FROM FP_MODULOS m
+                    INNER JOIN FP_PERMISOS p ON p.modulo_id = m.id
+                    WHERE m.activo = 1
+                      AND p.clave NOT LIKE 'hub.app.%'
+                      AND p.clave NOT LIKE 'hub.acceso.%'
+                    ORDER BY m.orden ASC, m.nombre ASC, p.id ASC";
+        $stmtModP = sqlsrv_query($this->db, $sqlModP);
+        if ($stmtModP) {
+            $agrupado = [];
+            while ($rp = sqlsrv_fetch_array($stmtModP, SQLSRV_FETCH_ASSOC)) {
+                $mId = (int)$rp['modulo_id'];
+                if (!isset($agrupado[$mId])) {
+                    $agrupado[$mId] = [
+                        'modulo_id' => $mId,
+                        'codigo' => $rp['modulo_codigo'],
+                        'nombre' => $rp['modulo_nombre'],
+                        'icono' => $rp['modulo_icono'] ?: 'fa-cube',
+                        'permisos' => [],
+                    ];
+                }
+                $desc = (string)($rp['descripcion'] ?? '');
+                $seccion = 'General';
+                $descLimpia = $desc;
+                if (preg_match('/^\[(.*?)\]\s*(.*)$/', $desc, $matches)) {
+                    $seccion = trim($matches[1]);
+                    $descLimpia = trim($matches[2]);
+                }
+                $pId = (int)$rp['permiso_id'];
+                $agrupado[$mId]['permisos'][] = [
+                    'permiso_id' => $pId,
+                    'clave' => $rp['clave'],
+                    'nombre' => $rp['permiso_nombre'],
+                    'seccion' => $seccion,
+                    'descripcion' => $descLimpia,
+                    'heredado_rol' => $esAdminRol || isset($permisosRolMap[$pId]),
+                    'excepcion' => $excepcionesMap[$pId] ?? null,
+                ];
+            }
+            $modulosPermisos = array_values($agrupado);
+        }
+
+        $cantActivas = 0;
+        foreach ($excepcionesLista as $ex) {
+            if (!$ex['vencida']) $cantActivas++;
+        }
+
+        return [
+            'usuario' => $usuario,
+            'cant_activas' => $cantActivas,
+            'excepciones' => $excepcionesLista,
+            'apps_hub' => $appsHub,
+            'accesos_rapidos' => $accesosRapidos,
+            'modulos_permisos' => $modulosPermisos,
+        ];
+    }
+
+    public function guardarExcepcionUsuario($usuarioId, $permisoId, $tipo = 'ALLOW', $motivo = '', $fechaHasta = null, $creadoPor = '') {
+        $usuarioId = (int)$usuarioId;
+        $permisoId = (int)$permisoId;
+        $tipo = strtoupper(trim((string)$tipo));
+        $motivo = trim((string)$motivo);
+        $creadoPor = trim((string)$creadoPor);
+        $fechaHasta = trim((string)($fechaHasta ?? ''));
+
+        if ($usuarioId <= 0 || $permisoId <= 0) {
+            throw new Exception("Usuario o permiso inválido.");
+        }
+        if (!in_array($tipo, ['ALLOW', 'DENY'], true)) {
+            throw new Exception("Tipo de excepción inválido (debe ser ALLOW o DENY).");
+        }
+        if ($fechaHasta !== '') {
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $fechaHasta)) {
+                throw new Exception("Formato de fecha de vencimiento inválido (YYYY-MM-DD).");
+            }
+        } else {
+            $fechaHasta = null;
+        }
+        if (mb_strlen($motivo) > 250) {
+            $motivo = mb_substr($motivo, 0, 250);
+        }
+        $motivoVal = ($motivo !== '') ? $motivo : null;
+        $creadoVal = ($creadoPor !== '') ? $creadoPor : null;
+
+        $sql = "IF EXISTS (SELECT 1 FROM FP_USUARIO_PERMISO WHERE usuario_id = ? AND permiso_id = ?)
+                BEGIN
+                    UPDATE FP_USUARIO_PERMISO
+                    SET tipo = ?, motivo = ?, fecha_hasta = ?, creado_por = ?, updated_at = GETDATE()
+                    WHERE usuario_id = ? AND permiso_id = ?
+                END
+                ELSE
+                BEGIN
+                    INSERT INTO FP_USUARIO_PERMISO (usuario_id, permiso_id, tipo, motivo, fecha_hasta, creado_por, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, GETDATE())
+                END";
+        $params = [
+            $usuarioId, $permisoId,
+            $tipo, $motivoVal, $fechaHasta, $creadoVal, $usuarioId, $permisoId,
+            $usuarioId, $permisoId, $tipo, $motivoVal, $fechaHasta, $creadoVal
+        ];
+        $stmt = sqlsrv_query($this->db, $sql, $params);
+        if ($stmt === false) {
+            $errs = sqlsrv_errors();
+            $msg = is_array($errs) && isset($errs[0]['message']) ? $errs[0]['message'] : 'Error SQL';
+            throw new Exception("Error al guardar excepción de usuario: " . $msg);
+        }
+        return $this->contarExcepcionesUsuario($usuarioId);
+    }
+
+    public function eliminarExcepcionUsuario($usuarioId, $permisoId) {
+        $usuarioId = (int)$usuarioId;
+        $permisoId = (int)$permisoId;
+        if ($usuarioId <= 0 || $permisoId <= 0) {
+            throw new Exception("Usuario o permiso inválido.");
+        }
+        $stmt = sqlsrv_query($this->db, "DELETE FROM FP_USUARIO_PERMISO WHERE usuario_id = ? AND permiso_id = ?", [$usuarioId, $permisoId]);
+        if ($stmt === false) {
+            $errs = sqlsrv_errors();
+            $msg = is_array($errs) && isset($errs[0]['message']) ? $errs[0]['message'] : 'Error SQL';
+            throw new Exception("Error al eliminar excepción de usuario: " . $msg);
+        }
+        return $this->contarExcepcionesUsuario($usuarioId);
     }
 }
 

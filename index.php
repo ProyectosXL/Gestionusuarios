@@ -390,6 +390,7 @@ if ((isset($_POST['ajax']) && $_POST['ajax'] == '1') || (isset($_GET['ajax']) &&
             'nro_sucursal' => $_POST['nro_sucursal'] ?? null,
             'cod_vendedor' => trim($_POST['cod_vendedor'] ?? ''),
             'usuario_tango' => trim($_POST['usuario_tango'] ?? ''),
+            'is_outlet' => isset($_POST['is_outlet']) && ($_POST['is_outlet'] == '1' || $_POST['is_outlet'] === 'on') ? 1 : 0,
             'activo' => isset($_POST['activo']) && ($_POST['activo'] == '1' || $_POST['activo'] === 'on') ? 1 : 0
         ];
 
@@ -478,6 +479,64 @@ if ((isset($_POST['ajax']) && $_POST['ajax'] == '1') || (isset($_GET['ajax']) &&
         exit;
     }
 
+    // 19. Obtener Excepciones de Permisos por Usuario
+    if ($action === 'obtener_excepciones_usuario') {
+        $userId = (int)($_POST['usuario_id'] ?? $_GET['usuario_id'] ?? 0);
+        try {
+            $data = $estructuraModel->obtenerExcepcionesUsuario($userId);
+            if ($data) {
+                echo json_encode(['ok' => true, 'data' => $data]);
+            } else {
+                echo json_encode(['ok' => false, 'error' => 'Usuario no encontrado']);
+            }
+        } catch (\Exception $e) {
+            echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
+        }
+        exit;
+    }
+
+    // 20. Guardar Excepción de Permiso para un Usuario (ALLOW / DENY)
+    if ($action === 'guardar_excepcion_usuario') {
+        $userId = (int)($_POST['usuario_id'] ?? 0);
+        $permisoId = (int)($_POST['permiso_id'] ?? 0);
+        $tipoEx = strtoupper(trim($_POST['tipo'] ?? 'ALLOW'));
+        $motivo = trim($_POST['motivo'] ?? '');
+        $fechaHasta = trim($_POST['fecha_hasta'] ?? '');
+        $creadoPor = AuthCentral::user()['username'] ?? 'ADMIN';
+        try {
+            $cant = $estructuraModel->guardarExcepcionUsuario($userId, $permisoId, $tipoEx, $motivo, $fechaHasta !== '' ? $fechaHasta : null, $creadoPor);
+            $data = $estructuraModel->obtenerExcepcionesUsuario($userId);
+            echo json_encode([
+                'ok' => true,
+                'cant_activas' => $cant,
+                'data' => $data,
+                'mensaje' => ($tipoEx === 'DENY') ? 'Excepción de bloqueo guardada.' : 'Acceso excepcional concedido.'
+            ]);
+        } catch (\Exception $e) {
+            echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
+        }
+        exit;
+    }
+
+    // 21. Eliminar Excepción de Permiso para un Usuario
+    if ($action === 'eliminar_excepcion_usuario') {
+        $userId = (int)($_POST['usuario_id'] ?? 0);
+        $permisoId = (int)($_POST['permiso_id'] ?? 0);
+        try {
+            $cant = $estructuraModel->eliminarExcepcionUsuario($userId, $permisoId);
+            $data = $estructuraModel->obtenerExcepcionesUsuario($userId);
+            echo json_encode([
+                'ok' => true,
+                'cant_activas' => $cant,
+                'data' => $data,
+                'mensaje' => 'Excepción eliminada. El usuario vuelve al permiso de su rol.'
+            ]);
+        } catch (\Exception $e) {
+            echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
+        }
+        exit;
+    }
+
     echo json_encode(['ok' => false, 'error' => 'Acción AJAX desconocida']);
     exit;
 }
@@ -544,6 +603,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'nro_sucursal' => $_POST['nro_sucursal'] ?? null,
             'cod_vendedor' => trim($_POST['cod_vendedor'] ?? ''),
             'usuario_tango' => trim($_POST['usuario_tango'] ?? ''),
+            'is_outlet' => isset($_POST['is_outlet']) && ($_POST['is_outlet'] == '1' || $_POST['is_outlet'] === 'on') ? 1 : 0,
             'activo' => isset($_POST['activo']) ? 1 : 0
         ];
 
@@ -1243,6 +1303,17 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
                                             <?php else: ?>
                                                 <span class="text-slate-400 italic text-[11px]">Sin rol</span>
                                             <?php endif; ?>
+                                            <?php $cantExcep = (int)($u['cant_excepciones'] ?? 0); ?>
+                                            <div class="mt-1">
+                                                <button type="button"
+                                                        id="badge-excep-user-<?= (int)$u['id'] ?>"
+                                                        onclick="abrirModalExcepcionesUsuario(<?= (int)$u['id'] ?>)"
+                                                        title="Ver o editar excepciones de acceso individuales"
+                                                        class="<?= $cantExcep > 0 ? 'inline-flex' : 'hidden' ?> items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200 hover:bg-violet-600 hover:text-white transition cursor-pointer">
+                                                    <i class="fas fa-shield-halved mr-1 text-[9px]"></i>
+                                                    <span class="badge-excep-texto">+<?= $cantExcep ?> <?= $cantExcep === 1 ? 'excepción' : 'excepciones' ?></span>
+                                                </button>
+                                            </div>
                                         </td>
                                         <td class="py-3 px-4 font-mono text-slate-600 text-[11px]">
                                             <?php if($u['categoria_usuario'] === 'GRUPO'): ?>
@@ -1254,6 +1325,9 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
                                                 <?= !empty($u['cod_vendedor']) ? " • Vend <span class='text-teal-700 font-bold'>{$u['cod_vendedor']}</span>" : '' ?>
                                             <?php elseif($u['categoria_usuario'] === 'LOCAL'): ?>
                                                 <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] bg-blue-50 border border-blue-200 font-bold text-blue-800 mr-1"><?= htmlspecialchars($u['tipo'] ?: 'LOCAL') ?></span>
+                                                <?php if(!empty($u['is_outlet']) && (int)$u['is_outlet'] === 1): ?>
+                                                    <span class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] bg-fuchsia-50 border border-fuchsia-200 font-bold text-fuchsia-700 mr-1" title="Local Outlet (IS_OUTLET = 1)"><i class="fas fa-tag mr-1 text-[8px]"></i>OUTLET</span>
+                                                <?php endif; ?>
                                                 <?php if(!empty($u['cod_client']) || !empty($u['nro_sucursal'])): ?>
                                                     <span class="font-semibold text-slate-800"><?= htmlspecialchars($u['cod_client'] ?: '-') ?></span>
                                                     <?= $u['nro_sucursal'] ? " • Suc <span class='text-indigo-600 font-bold'>{$u['nro_sucursal']}</span>" : '' ?>
@@ -1285,6 +1359,14 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
                                                 <button onclick='editarUsuario(<?= json_encode($u) ?>)' 
                                                         title="Editar Usuario / Sector" class="p-1.5 bg-slate-100 hover:bg-indigo-100 text-slate-600 hover:text-indigo-700 rounded-lg transition border border-slate-200">
                                                     <i class="fas fa-pencil text-xs"></i>
+                                                </button>
+                                                <button type="button"
+                                                        id="btn-excep-user-<?= (int)$u['id'] ?>"
+                                                        onclick="abrirModalExcepcionesUsuario(<?= (int)$u['id'] ?>)" 
+                                                        title="Excepciones de Acceso (Permisos Individuales)" 
+                                                        class="relative p-1.5 <?= $cantExcep > 0 ? 'bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100' : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-violet-100 hover:text-violet-700' ?> rounded-lg transition border cursor-pointer">
+                                                    <i class="fas fa-shield-halved text-xs"></i>
+                                                    <span id="dot-excep-user-<?= (int)$u['id'] ?>" class="<?= $cantExcep > 0 ? 'flex' : 'hidden' ?> absolute -top-1.5 -right-1.5 min-w-[16px] h-4 px-1 items-center justify-center rounded-full bg-violet-600 text-white text-[9px] font-extrabold shadow-xs"><?= $cantExcep ?></span>
                                                 </button>
                                                 <button onclick="confirmarEliminarUsuario(<?= $u['id'] ?>, '<?= htmlspecialchars($u['username']) ?>')" 
                                                         title="Eliminar Usuario" class="p-1.5 bg-slate-100 hover:bg-rose-100 text-slate-500 hover:text-rose-600 rounded-lg transition border border-slate-200">
@@ -2649,6 +2731,57 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
         </div>
     </div>
 
+    <!-- Modal Excepciones de Acceso por Usuario -->
+    <div id="modalExcepcionesUsuario" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs hidden items-center justify-center z-50 p-3 sm:p-5">
+        <div class="bg-white border border-slate-200 rounded-3xl max-w-5xl w-full shadow-2xl max-h-[92vh] flex flex-col overflow-hidden">
+            <!-- Header -->
+            <div class="px-6 py-4 border-b border-slate-200 bg-gradient-to-r from-violet-50/80 via-white to-indigo-50/50 flex items-center justify-between gap-4 shrink-0">
+                <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-2xl bg-violet-600 text-white flex items-center justify-center shadow-sm shrink-0">
+                        <i class="fas fa-shield-halved text-base"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <h3 class="text-sm sm:text-base font-extrabold text-slate-900 truncate flex items-center gap-2">
+                            <span>Excepciones de Acceso</span>
+                            <span id="excepUsrUsername" class="font-mono text-xs px-2 py-0.5 rounded-lg bg-violet-100 text-violet-800 border border-violet-200">@usuario</span>
+                        </h3>
+                        <p class="text-xs text-slate-500 truncate mt-0.5">
+                            <span id="excepUsrNombre" class="font-semibold text-slate-700">-</span>
+                            <span class="mx-1.5 text-slate-300">•</span>
+                            Rol base: <span id="excepUsrRol" class="font-bold text-indigo-700">-</span>
+                            <span id="excepUsrSectorWrap" class="hidden">
+                                <span class="mx-1.5 text-slate-300">•</span>
+                                <span id="excepUsrSector" class="text-slate-600"></span>
+                            </span>
+                        </p>
+                    </div>
+                </div>
+                <button type="button" onclick="cerrarModal('modalExcepcionesUsuario')" class="w-8 h-8 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center transition cursor-pointer shrink-0">
+                    <i class="fas fa-times text-sm"></i>
+                </button>
+            </div>
+
+            <!-- Body -->
+            <div class="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5 bg-slate-50/40" id="excepModalBody">
+                <div class="py-12 text-center text-slate-400 text-xs">
+                    <i class="fas fa-circle-notch fa-spin text-2xl text-violet-500 mb-2 block"></i>
+                    Cargando permisos y excepciones del usuario...
+                </div>
+            </div>
+
+            <!-- Footer -->
+            <div class="px-6 py-3.5 border-t border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
+                <p class="text-[11px] text-slate-500">
+                    <i class="fas fa-circle-info text-violet-500 mr-1"></i>
+                    Las excepciones solo afectan a este usuario y <strong>no modifican su rol base</strong>.
+                </p>
+                <button type="button" onclick="cerrarModal('modalExcepcionesUsuario')" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-xl transition cursor-pointer">
+                    Listo
+                </button>
+            </div>
+        </div>
+    </div>
+
     <!-- Modal Crear / Editar Usuario Completo -->
     <div id="modalUsuario" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs hidden items-center justify-center z-50 p-4">
         <div class="bg-white border border-slate-200 rounded-3xl max-w-4xl w-full p-6 sm:p-8 shadow-2xl max-h-[92vh] overflow-y-auto">
@@ -2741,6 +2874,7 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
                                 <option value="MAYORISTA">
                                 <option value="GRUPO">
                                 <option value="LOCAL_PROPIO_UY">
+                                <option value="ECOMMERCE">
                                 <option value="PERSONAL">
                                 <option value="SUPERVISION">
                                 <option value="GERENCIA">
@@ -2776,6 +2910,15 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
                                        title="Usuario operativo histórico de Tango para firma y autorizaciones de órdenes de compra">
                                 <span class="text-[10px] text-slate-400 mt-1 block">Usuario ERP histórico con el que se le asignan y autoriza las órdenes de compra</span>
                             </div>
+                        </div>
+                        <div id="bloqueIsOutlet" class="sm:col-span-2 lg:col-span-3 pt-2 border-t border-slate-200/70 hidden">
+                            <label for="formIsOutlet" class="inline-flex items-center gap-2.5 cursor-pointer select-none px-3 py-2 rounded-xl bg-white border border-fuchsia-200 hover:border-fuchsia-300 transition">
+                                <input type="checkbox" name="is_outlet" id="formIsOutlet" value="1" class="rounded text-fuchsia-600 focus:ring-fuchsia-500">
+                                <span>
+                                    <span class="block text-xs font-bold text-fuchsia-800"><i class="fas fa-tag text-fuchsia-500 mr-1"></i> Es Local Outlet (IS_OUTLET)</span>
+                                    <span class="block text-[10px] text-slate-500">Habilita el perfil <strong>Local propio · Outlet</strong>, pedidos Outlet y recodificaciones en XL Gestión</span>
+                                </span>
+                            </label>
                         </div>
                     </div>
                 </div>
@@ -3926,6 +4069,8 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
             const lblNroSucursal = document.getElementById('lblNroSucursal');
             const lblCodVendedor = document.getElementById('lblCodVendedor');
             const bloqueLegajoSucursales = document.getElementById('bloqueLegajoSucursales');
+            const bloqueIsOutlet = document.getElementById('bloqueIsOutlet');
+            if (bloqueIsOutlet) { bloqueIsOutlet.classList.toggle('hidden', cat !== 'LOCAL'); }
 
             if (cat === 'PERSONAL') {
                 if (badgeAlcance) badgeAlcance.textContent = 'Configuración Personal';
@@ -3942,7 +4087,7 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
                 if (lblNroSucursal) lblNroSucursal.textContent = 'Nro de Sucursal (NRO_SUCURSAL)';
                 if (lblCodVendedor) lblCodVendedor.innerHTML = 'Cód. Vendedor (Vend)';
                 if (bloqueLegajoSucursales) bloqueLegajoSucursales.classList.add('hidden');
-                if (!['LOCAL_PROPIO', 'FRANQUICIA', 'FRANQUICIA_GA', 'LOCAL_PROPIO_UY'].includes(formTipo.value)) {
+                if (!['LOCAL_PROPIO', 'FRANQUICIA', 'FRANQUICIA_GA', 'LOCAL_PROPIO_UY', 'ECOMMERCE'].includes(formTipo.value)) {
                     formTipo.value = 'LOCAL_PROPIO';
                 }
             } else if (cat === 'MAYORISTA') {
@@ -4255,6 +4400,7 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
             document.getElementById('formNroSucursal').value = '';
             document.getElementById('formCodVendedor').value = '';
             document.getElementById('formUsuarioTango').value = '';
+            document.getElementById('formIsOutlet').checked = false;
             document.getElementById('formActivo').checked = true;
             toggleCategoria();
             abrirModal('modalUsuario');
@@ -4285,6 +4431,7 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
             document.getElementById('formNroSucursal').value = u.nro_sucursal || '';
             document.getElementById('formCodVendedor').value = u.cod_vendedor || '';
             document.getElementById('formUsuarioTango').value = u.usuario_tango || '';
+            document.getElementById('formIsOutlet').checked = (u.is_outlet == 1);
             document.getElementById('formActivo').checked = (u.activo == 1);
             toggleCategoria();
             abrirModal('modalUsuario');
@@ -6053,6 +6200,477 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
                 .catch(() => {
                     cont.innerHTML = `<div class="p-4 text-center text-rose-500 text-xs">Error de conexión al cargar miembros</div>`;
                 });
+        }
+
+        // ==================== EXCEPCIONES DE PERMISOS POR USUARIO ====================
+        let excepUsuarioActivoId = null;
+        let excepDataActual = null;
+        let excepTabActual = 'hub';
+        let excepBusquedaPermisos = '';
+
+        function abrirModalExcepcionesUsuario(usuarioId) {
+            excepUsuarioActivoId = usuarioId;
+            excepTabActual = 'hub';
+            excepBusquedaPermisos = '';
+            document.getElementById('excepUsrUsername').textContent = '@' + usuarioId;
+            document.getElementById('excepUsrNombre').textContent = 'Cargando...';
+            document.getElementById('excepUsrRol').textContent = '-';
+            document.getElementById('excepUsrSectorWrap').classList.add('hidden');
+            document.getElementById('excepModalBody').innerHTML = `
+                <div class="py-12 text-center text-slate-400 text-xs">
+                    <i class="fas fa-circle-notch fa-spin text-2xl text-violet-500 mb-2 block"></i>
+                    Cargando permisos y excepciones del usuario...
+                </div>
+            `;
+            abrirModal('modalExcepcionesUsuario');
+
+            const fd = new FormData();
+            fd.append('ajax', '1');
+            fd.append('action', 'obtener_excepciones_usuario');
+            fd.append('usuario_id', usuarioId);
+
+            fetch(window.location.pathname, { method: 'POST', body: fd })
+                .then(r => r.json())
+                .then(res => {
+                    if (res.ok && res.data) {
+                        excepDataActual = res.data;
+                        renderizarModalExcepciones();
+                    } else {
+                        document.getElementById('excepModalBody').innerHTML = `
+                            <div class="p-6 text-center text-rose-600 text-xs bg-rose-50 border border-rose-200 rounded-2xl">
+                                ${escapeHtml(res.error || 'No se pudieron cargar las excepciones.')}
+                            </div>
+                        `;
+                    }
+                })
+                .catch(() => {
+                    document.getElementById('excepModalBody').innerHTML = `
+                        <div class="p-6 text-center text-rose-600 text-xs bg-rose-50 border border-rose-200 rounded-2xl">
+                            Error de conexión al consultar las excepciones del usuario.
+                        </div>
+                    `;
+                });
+        }
+
+        function actualizarBadgeExcepcionesFila(usuarioId, cant) {
+            const c = parseInt(cant, 10) || 0;
+            const badge = document.getElementById('badge-excep-user-' + usuarioId);
+            if (badge) {
+                const txt = badge.querySelector('.badge-excep-texto');
+                if (txt) txt.textContent = `+${c} ${c === 1 ? 'excepción' : 'excepciones'}`;
+                if (c > 0) {
+                    badge.classList.remove('hidden');
+                    badge.classList.add('inline-flex');
+                } else {
+                    badge.classList.add('hidden');
+                    badge.classList.remove('inline-flex');
+                }
+            }
+            const btn = document.getElementById('btn-excep-user-' + usuarioId);
+            const dot = document.getElementById('dot-excep-user-' + usuarioId);
+            if (btn) {
+                if (c > 0) {
+                    btn.className = 'relative p-1.5 bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100 rounded-lg transition border cursor-pointer';
+                } else {
+                    btn.className = 'relative p-1.5 bg-slate-100 text-slate-600 border-slate-200 hover:bg-violet-100 hover:text-violet-700 rounded-lg transition border cursor-pointer';
+                }
+            }
+            if (dot) {
+                dot.textContent = c;
+                if (c > 0) {
+                    dot.classList.remove('hidden');
+                    dot.classList.add('flex');
+                } else {
+                    dot.classList.add('hidden');
+                    dot.classList.remove('flex');
+                }
+            }
+        }
+
+        function formatearFechaCorta(isoDate) {
+            if (!isoDate) return 'Permanente';
+            const p = String(isoDate).split('-');
+            if (p.length === 3) return `${p[2]}/${p[1]}/${p[0]}`;
+            return isoDate;
+        }
+
+        function cambiarTabExcepciones(tab) {
+            excepTabActual = tab;
+            renderizarContenidoTabExcepciones();
+        }
+
+        function filtrarPermisosExcepcion(val) {
+            excepBusquedaPermisos = (val || '').trim().toLowerCase();
+            renderizarContenidoTabExcepciones();
+        }
+
+        function renderizarModalExcepciones() {
+            const d = excepDataActual;
+            if (!d || !d.usuario) return;
+
+            const u = d.usuario;
+            document.getElementById('excepUsrUsername').textContent = '@' + (u.username || '');
+            document.getElementById('excepUsrNombre').textContent = u.nombre_completo || u.username || '';
+            document.getElementById('excepUsrRol').textContent = u.rol_nombre || 'Sin rol asignado';
+            if (u.sector_nombre) {
+                document.getElementById('excepUsrSector').textContent = u.sector_nombre + (u.subsector_nombre ? ' / ' + u.subsector_nombre : '');
+                document.getElementById('excepUsrSectorWrap').classList.remove('hidden');
+            } else {
+                document.getElementById('excepUsrSectorWrap').classList.add('hidden');
+            }
+
+            const motivoPrevio = document.getElementById('excepInputMotivo') ? document.getElementById('excepInputMotivo').value : '';
+            const fechaPrevia = document.getElementById('excepInputFechaHasta') ? document.getElementById('excepInputFechaHasta').value : '';
+
+            let html = '';
+
+            if (u.es_admin_total) {
+                html += `
+                    <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2.5">
+                        <i class="fas fa-crown text-amber-600 text-sm shrink-0"></i>
+                        <span>Este usuario tiene rol de <strong>Administrador Total</strong> y ya posee acceso completo al ecosistema. Las excepciones aplican principalmente a roles operativos/estándar.</span>
+                    </div>
+                `;
+            }
+
+            // 1. Resumen de excepciones actuales
+            const exList = d.excepciones || [];
+            html += `
+                <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
+                    <div class="flex items-center justify-between mb-2.5">
+                        <h4 class="text-xs font-extrabold text-slate-800 uppercase tracking-wide flex items-center gap-2">
+                            <i class="fas fa-list-check text-violet-600"></i>
+                            Excepciones Asignadas a este Usuario
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${d.cant_activas > 0 ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-500'}">${d.cant_activas} activa${d.cant_activas === 1 ? '' : 's'}</span>
+                        </h4>
+                    </div>
+            `;
+            if (exList.length === 0) {
+                html += `
+                    <div class="text-xs text-slate-400 italic py-2">
+                        Sin excepciones individuales. Este usuario hereda exactamente los permisos de su rol base (<strong>${escapeHtml(u.rol_nombre || 'Sin rol')}</strong>).
+                    </div>
+                `;
+            } else {
+                html += `<div class="space-y-2">`;
+                exList.forEach(ex => {
+                    const esDeny = ex.tipo === 'DENY';
+                    const badgeTipo = esDeny
+                        ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-rose-100 text-rose-700 border border-rose-200"><i class="fas fa-ban mr-1"></i>BLOQUEADO</span>`
+                        : `<span class="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-100 text-emerald-700 border border-emerald-200"><i class="fas fa-check mr-1"></i>CONCEDIDO</span>`;
+                    const badgeVenc = ex.vencida
+                        ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-200 text-slate-600">VENCIDA (${escapeHtml(formatearFechaCorta(ex.fecha_hasta))})</span>`
+                        : (ex.fecha_hasta
+                            ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"><i class="far fa-calendar mr-1"></i>Hasta ${escapeHtml(formatearFechaCorta(ex.fecha_hasta))}</span>`
+                            : `<span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 text-slate-600">Permanente</span>`);
+                    const etiquetaItem = ex.categoria_permiso === 'HUB_APP'
+                        ? `${ex.modulo_nombre} <span class="text-[10px] text-slate-400 font-normal">(App Hub)</span>`
+                        : (ex.categoria_permiso === 'ACCESO_RAPIDO'
+                            ? `${ex.modulo_nombre} <span class="text-[10px] text-slate-400 font-normal">(Acceso Rápido)</span>`
+                            : `${ex.permiso_nombre} <span class="text-[10px] text-slate-400 font-normal">(${ex.modulo_nombre})</span>`);
+
+                    html += `
+                        <div class="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl border ${ex.vencida ? 'bg-slate-50 border-slate-200 opacity-75' : (esDeny ? 'bg-rose-50/40 border-rose-200' : 'bg-emerald-50/40 border-emerald-200')}">
+                            <div class="min-w-0 flex-1">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    ${badgeTipo}
+                                    <span class="text-xs font-bold text-slate-800">${etiquetaItem}</span>
+                                    ${badgeVenc}
+                                </div>
+                                <div class="text-[11px] text-slate-500 mt-1 flex flex-wrap items-center gap-2">
+                                    <span class="font-mono text-[10px] text-slate-400">${escapeHtml(ex.clave)}</span>
+                                    ${ex.motivo ? `<span>• <strong class="text-slate-600">Motivo:</strong> ${escapeHtml(ex.motivo)}</span>` : ''}
+                                    ${ex.creado_por ? `<span>• Por <span class="font-semibold">${escapeHtml(ex.creado_por)}</span>${ex.created_at ? ' (' + escapeHtml(ex.created_at) + ')' : ''}</span>` : ''}
+                                </div>
+                            </div>
+                            <button type="button" onclick="eliminarExcepcionUsuario(${ex.permiso_id})"
+                                    class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 hover:border-rose-200 text-[11px] font-bold transition cursor-pointer shrink-0">
+                                <i class="fas fa-trash-can mr-1 text-[10px]"></i>Quitar
+                            </button>
+                        </div>
+                    `;
+                });
+                html += `</div>`;
+            }
+            html += `</div>`;
+
+            // 2. Motivo y vencimiento opcional antes de otorgar/bloquear
+            html += `
+                <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
+                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                        <div class="sm:col-span-8">
+                            <label class="block text-[11px] font-bold text-slate-700 mb-1">
+                                Motivo / Referencia <span class="font-normal text-slate-400">(opcional — se guarda al conceder o bloquear)</span>
+                            </label>
+                            <input type="text" id="excepInputMotivo" value="${escapeHtml(motivoPrevio)}"
+                                   placeholder="Ej: Autorizado por RRHH para Home Office / Cobertura temporal..."
+                                   class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500">
+                        </div>
+                        <div class="sm:col-span-4">
+                            <label class="block text-[11px] font-bold text-slate-700 mb-1">
+                                Vigente hasta <span class="font-normal text-slate-400">(opcional)</span>
+                            </label>
+                            <input type="date" id="excepInputFechaHasta" value="${escapeHtml(fechaPrevia)}"
+                                   class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500">
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            // 3. Navegación interna + contenedor de catálogo
+            html += `
+                <div class="bg-white border border-slate-200 rounded-2xl shadow-2xs overflow-hidden">
+                    <div class="px-4 pt-3 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-1" id="excepTabsNav">
+                            <button type="button" onclick="cambiarTabExcepciones('hub')" data-tab="hub"
+                                    class="excep-tab-btn px-3.5 py-2 text-xs font-bold rounded-t-xl border-b-2 transition cursor-pointer">
+                                <i class="fas fa-grip mr-1.5"></i>Apps del Hub (${(d.apps_hub || []).length})
+                            </button>
+                            <button type="button" onclick="cambiarTabExcepciones('rapidos')" data-tab="rapidos"
+                                    class="excep-tab-btn px-3.5 py-2 text-xs font-bold rounded-t-xl border-b-2 transition cursor-pointer">
+                                <i class="fas fa-bolt mr-1.5"></i>Accesos Rápidos (${(d.accesos_rapidos || []).length})
+                            </button>
+                            <button type="button" onclick="cambiarTabExcepciones('permisos')" data-tab="permisos"
+                                    class="excep-tab-btn px-3.5 py-2 text-xs font-bold rounded-t-xl border-b-2 transition cursor-pointer">
+                                <i class="fas fa-sliders mr-1.5"></i>Permisos de Módulos
+                            </button>
+                        </div>
+                    </div>
+                    <div class="p-4" id="excepTabContenido"></div>
+                </div>
+            `;
+
+            document.getElementById('excepModalBody').innerHTML = html;
+            renderizarContenidoTabExcepciones();
+        }
+
+        function renderizarTarjetaAppExcepcion(item) {
+            const ex = item.excepcion;
+            const exActiva = ex && !ex.vencida;
+            const heredado = !!item.heredado_rol;
+
+            let estadoBadge = '';
+            let cardBorder = 'border-slate-200 bg-white';
+            let accionesHtml = '';
+
+            if (exActiva && ex.tipo === 'ALLOW') {
+                cardBorder = 'border-emerald-300 bg-emerald-50/40';
+                estadoBadge = `<span class="text-[10px] font-extrabold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-md">+ Extra por Excepción</span>`;
+                accionesHtml = `
+                    <button type="button" onclick="eliminarExcepcionUsuario(${item.permiso_id})"
+                            class="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 text-[11px] font-bold transition cursor-pointer">
+                        Quitar
+                    </button>
+                `;
+            } else if (exActiva && ex.tipo === 'DENY') {
+                cardBorder = 'border-rose-300 bg-rose-50/40';
+                estadoBadge = `<span class="text-[10px] font-extrabold text-rose-700 bg-rose-100 px-2 py-0.5 rounded-md">Bloqueado por Excepción</span>`;
+                accionesHtml = `
+                    <button type="button" onclick="eliminarExcepcionUsuario(${item.permiso_id})"
+                            class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold transition cursor-pointer">
+                        Restaurar Rol
+                    </button>
+                `;
+            } else if (heredado) {
+                cardBorder = 'border-indigo-200 bg-indigo-50/25';
+                estadoBadge = `<span class="text-[10px] font-bold text-indigo-700 bg-indigo-100/80 px-2 py-0.5 rounded-md"><i class="fas fa-user-shield mr-1 text-[9px]"></i>Heredado del Rol</span>`;
+                accionesHtml = `
+                    <button type="button" onclick="guardarExcepcionUsuario(${item.permiso_id}, 'DENY')"
+                            title="Bloquear este acceso solo para este usuario"
+                            class="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 border border-slate-200 hover:border-rose-200 text-[11px] font-semibold transition cursor-pointer">
+                        <i class="fas fa-ban mr-1 text-[10px]"></i>Bloquear
+                    </button>
+                `;
+            } else {
+                estadoBadge = `<span class="text-[10px] font-medium text-slate-400">Sin acceso en rol</span>`;
+                accionesHtml = `
+                    <button type="button" onclick="guardarExcepcionUsuario(${item.permiso_id}, 'ALLOW')"
+                            title="Conceder acceso solo a este usuario"
+                            class="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold transition shadow-2xs cursor-pointer">
+                        <i class="fas fa-plus mr-1 text-[10px]"></i>Conceder
+                    </button>
+                `;
+            }
+
+            return `
+                <div class="p-3 rounded-2xl border ${cardBorder} flex items-center justify-between gap-2.5 transition">
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-2">
+                            <span class="w-7 h-7 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center text-xs shrink-0">
+                                <i class="fas ${escapeHtml(item.icono || 'fa-cube')}"></i>
+                            </span>
+                            <div class="min-w-0">
+                                <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(item.nombre)}</div>
+                                <div class="text-[10px] text-slate-400 font-mono truncate">${escapeHtml(item.ruta_url || item.permiso_clave)}</div>
+                            </div>
+                        </div>
+                        <div class="mt-2 flex items-center gap-1.5">
+                            ${estadoBadge}
+                        </div>
+                    </div>
+                    <div class="shrink-0">
+                        ${accionesHtml}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderizarContenidoTabExcepciones() {
+            const d = excepDataActual;
+            if (!d) return;
+
+            document.querySelectorAll('.excep-tab-btn').forEach(btn => {
+                const active = btn.getAttribute('data-tab') === excepTabActual;
+                if (active) {
+                    btn.className = 'excep-tab-btn px-3.5 py-2 text-xs font-bold rounded-t-xl border-b-2 border-violet-600 text-violet-700 bg-white transition cursor-pointer';
+                } else {
+                    btn.className = 'excep-tab-btn px-3.5 py-2 text-xs font-semibold rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition cursor-pointer';
+                }
+            });
+
+            const cont = document.getElementById('excepTabContenido');
+            if (!cont) return;
+
+            if (excepTabActual === 'hub') {
+                const apps = d.apps_hub || [];
+                if (apps.length === 0) {
+                    cont.innerHTML = `<div class="text-xs text-slate-400 text-center py-6">No hay apps del Hub activas.</div>`;
+                    return;
+                }
+                cont.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">${apps.map(renderizarTarjetaAppExcepcion).join('')}</div>`;
+            } else if (excepTabActual === 'rapidos') {
+                const rap = d.accesos_rapidos || [];
+                if (rap.length === 0) {
+                    cont.innerHTML = `<div class="text-xs text-slate-400 text-center py-6">No hay accesos rápidos configurados.</div>`;
+                    return;
+                }
+                cont.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${rap.map(renderizarTarjetaAppExcepcion).join('')}</div>`;
+            } else {
+                const mods = d.modulos_permisos || [];
+                const q = excepBusquedaPermisos;
+                let html = `
+                    <div class="mb-3">
+                        <div class="relative">
+                            <i class="fas fa-search text-slate-400 text-xs absolute left-3 top-1/2 -translate-y-1/2"></i>
+                            <input type="text" value="${escapeHtml(excepBusquedaPermisos)}"
+                                   oninput="filtrarPermisosExcepcion(this.value)"
+                                   placeholder="Buscar permiso por nombre, clave o módulo (ej: homeoffice, fichadas, vacaciones)..."
+                                   class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-3 py-2 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500">
+                        </div>
+                    </div>
+                `;
+
+                let encontrados = 0;
+                html += `<div class="space-y-3 max-h-[340px] overflow-y-auto pr-1">`;
+                mods.forEach(m => {
+                    const permisosFiltrados = (m.permisos || []).filter(p => {
+                        if (!q) return true;
+                        const haystack = `${m.nombre} ${m.codigo} ${p.nombre} ${p.clave} ${p.seccion} ${p.descripcion}`.toLowerCase();
+                        return haystack.includes(q);
+                    });
+                    if (permisosFiltrados.length === 0) return;
+                    encontrados += permisosFiltrados.length;
+
+                    html += `
+                        <div class="border border-slate-200 rounded-xl overflow-hidden">
+                            <div class="px-3.5 py-2 bg-slate-100/80 border-b border-slate-200 flex items-center justify-between">
+                                <span class="text-xs font-extrabold text-slate-800"><i class="fas ${escapeHtml(m.icono || 'fa-cube')} mr-1.5 text-indigo-600"></i>${escapeHtml(m.nombre)}</span>
+                                <span class="text-[10px] font-bold text-slate-500">${permisosFiltrados.length} permisos</span>
+                            </div>
+                            <div class="divide-y divide-slate-100">
+                    `;
+                    permisosFiltrados.forEach(p => {
+                        const ex = p.excepcion;
+                        const exActiva = ex && !ex.vencida;
+                        let estado = `<span class="text-[10px] text-slate-400">Sin acceso</span>`;
+                        let btn = `<button type="button" onclick="guardarExcepcionUsuario(${p.permiso_id}, 'ALLOW')" class="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[10px] font-bold cursor-pointer">+ Conceder</button>`;
+
+                        if (exActiva && ex.tipo === 'ALLOW') {
+                            estado = `<span class="text-[10px] font-extrabold text-emerald-700 bg-emerald-100 px-1.5 py-0.5 rounded">+ Excepción</span>`;
+                            btn = `<button type="button" onclick="eliminarExcepcionUsuario(${p.permiso_id})" class="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-200 text-[10px] font-bold cursor-pointer">Quitar</button>`;
+                        } else if (exActiva && ex.tipo === 'DENY') {
+                            estado = `<span class="text-[10px] font-extrabold text-rose-700 bg-rose-100 px-1.5 py-0.5 rounded">Bloqueado</span>`;
+                            btn = `<button type="button" onclick="eliminarExcepcionUsuario(${p.permiso_id})" class="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold cursor-pointer">Restaurar</button>`;
+                        } else if (p.heredado_rol) {
+                            estado = `<span class="text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded">Del Rol</span>`;
+                            btn = `<button type="button" onclick="guardarExcepcionUsuario(${p.permiso_id}, 'DENY')" class="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-slate-500 hover:text-rose-700 border border-slate-200 text-[10px] font-semibold cursor-pointer">Bloquear</button>`;
+                        }
+
+                        html += `
+                            <div class="px-3.5 py-2 flex items-center justify-between gap-3 hover:bg-slate-50/70">
+                                <div class="min-w-0 flex-1">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span class="text-xs font-semibold text-slate-800">${escapeHtml(p.nombre)}</span>
+                                        <span class="font-mono text-[10px] text-slate-400">${escapeHtml(p.clave)}</span>
+                                        ${estado}
+                                    </div>
+                                    ${p.descripcion ? `<div class="text-[10px] text-slate-500 truncate mt-0.5">${escapeHtml(p.descripcion)}</div>` : ''}
+                                </div>
+                                <div class="shrink-0">${btn}</div>
+                            </div>
+                        `;
+                    });
+                    html += `</div></div>`;
+                });
+                if (encontrados === 0) {
+                    html += `<div class="text-center py-6 text-xs text-slate-400">No se encontraron permisos que coincidan con "${escapeHtml(excepBusquedaPermisos)}".</div>`;
+                }
+                html += `</div>`;
+                cont.innerHTML = html;
+            }
+        }
+
+        function guardarExcepcionUsuario(permisoId, tipo) {
+            if (!excepUsuarioActivoId || !permisoId) return;
+            const motivo = (document.getElementById('excepInputMotivo')?.value || '').trim();
+            const fechaHasta = (document.getElementById('excepInputFechaHasta')?.value || '').trim();
+
+            const fd = new FormData();
+            fd.append('ajax', '1');
+            fd.append('action', 'guardar_excepcion_usuario');
+            fd.append('usuario_id', excepUsuarioActivoId);
+            fd.append('permiso_id', permisoId);
+            fd.append('tipo', tipo);
+            fd.append('motivo', motivo);
+            fd.append('fecha_hasta', fechaHasta);
+
+            fetch(window.location.pathname, { method: 'POST', body: fd })
+                .then(r => r.json())
+                .then(res => {
+                    if (res.ok) {
+                        excepDataActual = res.data;
+                        renderizarModalExcepciones();
+                        actualizarBadgeExcepcionesFila(excepUsuarioActivoId, res.cant_activas);
+                        showToast(res.mensaje || 'Excepción guardada correctamente', 'success');
+                    } else {
+                        showToast(res.error || 'Error al guardar excepción', 'error');
+                    }
+                })
+                .catch(() => showToast('Error de conexión al guardar excepción', 'error'));
+        }
+
+        function eliminarExcepcionUsuario(permisoId) {
+            if (!excepUsuarioActivoId || !permisoId) return;
+
+            const fd = new FormData();
+            fd.append('ajax', '1');
+            fd.append('action', 'eliminar_excepcion_usuario');
+            fd.append('usuario_id', excepUsuarioActivoId);
+            fd.append('permiso_id', permisoId);
+
+            fetch(window.location.pathname, { method: 'POST', body: fd })
+                .then(r => r.json())
+                .then(res => {
+                    if (res.ok) {
+                        excepDataActual = res.data;
+                        renderizarModalExcepciones();
+                        actualizarBadgeExcepcionesFila(excepUsuarioActivoId, res.cant_activas);
+                        showToast(res.mensaje || 'Excepción eliminada', 'success');
+                    } else {
+                        showToast(res.error || 'Error al eliminar excepción', 'error');
+                    }
+                })
+                .catch(() => showToast('Error de conexión al eliminar excepción', 'error'));
         }
     </script>
 </body>
