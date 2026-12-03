@@ -1125,6 +1125,61 @@ class Estructura {
         return $res;
     }
 
+    public function listarEquiposConMiembros($busqueda = '') {
+        $equipos = $this->listarEquipos();
+        $q = mb_strtolower(trim((string)$busqueda), 'UTF-8');
+
+        if ($q !== '') {
+            $equipos = array_values(array_filter($equipos, function ($eq) use ($q) {
+                $haystack = mb_strtolower(
+                    ($eq['nombre'] ?? '') . ' ' .
+                    ($eq['descripcion'] ?? '') . ' ' .
+                    ($eq['sector_nombre'] ?? '') . ' ' .
+                    ($eq['lider_nombre'] ?? '') . ' ' .
+                    ($eq['gerente_nombre'] ?? ''),
+                    'UTF-8'
+                );
+                return mb_strpos($haystack, $q) !== false;
+            }));
+        }
+
+        if (empty($equipos)) {
+            return [];
+        }
+
+        $equipoIds = array_map(fn($e) => (int)$e['id'], $equipos);
+        $placeholders = implode(',', array_fill(0, count($equipoIds), '?'));
+
+        $sqlM = "SELECT m.equipo_id, m.legajo, m.usuario_id, m.rol_en_equipo, m.es_critico,
+                        u.username, u.nombre_completo, u.email,
+                        r.nombre as rol_nombre, sub.nombre as subsector_nombre
+                 FROM FP_EQUIPO_MIEMBROS m
+                 LEFT JOIN FP_SOF_USUARIOS u ON (u.id = m.usuario_id OR (m.usuario_id IS NULL AND u.legajo = m.legajo))
+                 LEFT JOIN FP_ROLES_PERMISOS_MAP r ON r.id = u.rol_id
+                 LEFT JOIN FP_SUBSECTORES sub ON sub.id = u.subsector_id
+                 WHERE m.activo = 1 AND m.equipo_id IN ($placeholders)
+                 ORDER BY m.equipo_id ASC,
+                          CASE WHEN UPPER(ISNULL(m.rol_en_equipo, '')) = 'LIDER' THEN 0 ELSE 1 END,
+                          COALESCE(u.nombre_completo, u.username, CAST(m.legajo AS VARCHAR)) ASC";
+
+        $stmtM = sqlsrv_query($this->db, $sqlM, $equipoIds);
+        $miembrosPorEquipo = [];
+        if ($stmtM) {
+            while ($rm = sqlsrv_fetch_array($stmtM, SQLSRV_FETCH_ASSOC)) {
+                $eqId = (int)$rm['equipo_id'];
+                $miembrosPorEquipo[$eqId][] = $rm;
+            }
+        }
+
+        foreach ($equipos as &$eq) {
+            $eqId = (int)$eq['id'];
+            $eq['miembros'] = $miembrosPorEquipo[$eqId] ?? [];
+        }
+        unset($eq);
+
+        return $equipos;
+    }
+
     public function contarEquipos() {
         $sql = "SELECT COUNT(*) as total FROM FP_EQUIPOS WHERE activo = 1";
         $stmt = sqlsrv_query($this->db, $sql);

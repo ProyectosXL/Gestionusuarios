@@ -178,6 +178,14 @@ if (isset($_GET['action']) && $_GET['action'] === 'exportar_excel_usuarios') {
     exit;
 }
 
+// ==================== EXPORTACIÓN EXCEL (.XLSX) DE EQUIPOS DE TRABAJO E INTEGRANTES ====================
+if (isset($_GET['action']) && $_GET['action'] === 'exportar_excel_equipos') {
+    require_once __DIR__ . '/src/Services/ExcelEquiposExporter.php';
+    $busquedaEq = trim($_GET['q'] ?? '');
+    $equiposExport = $estructuraModel->listarEquiposConMiembros($busquedaEq);
+    \GestionUsuarios\Services\ExcelEquiposExporter::descargar($equiposExport, $busquedaEq);
+}
+
 // ==================== PROCESAMIENTO DE PETICIONES AJAX ====================
 if ((isset($_POST['ajax']) && $_POST['ajax'] == '1') || (isset($_GET['ajax']) && $_GET['ajax'] == '1')) {
     header('Content-Type: application/json; charset=utf-8');
@@ -2357,6 +2365,12 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
                             <input type="text" id="buscadorEquipos" oninput="filtrarEquiposEnVivo(this.value)" placeholder="Buscar equipo, líder, sector..." 
                                    class="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition">
                         </div>
+
+                        <a id="btnExportarExcelEquipos" href="?action=exportar_excel_equipos" 
+                           title="Descargar Excel (.xlsx) con Resumen por Equipo y Apertura detallada de Integrantes"
+                           class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-xl transition flex items-center gap-1.5 shadow-xs cursor-pointer">
+                            <i class="fas fa-file-excel text-xs"></i> <span id="txtExportarExcelEquipos">Exportar Excel (<?= count($equiposTotal) ?>)</span>
+                        </a>
 
                         <button type="button" onclick="abrirModalCrearEquipo()" 
                                 class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-xl transition flex items-center gap-1.5 shadow-xs cursor-pointer">
@@ -5882,7 +5896,8 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
         }
 
         function filtrarEquiposEnVivo(val) {
-            const q = val.toLowerCase().trim();
+            const raw = (val || '').trim();
+            const q = raw.toLowerCase();
             const items = document.querySelectorAll('.item-equipo');
             let visibles = 0;
             items.forEach(el => {
@@ -5891,6 +5906,14 @@ $usuariosParaEquipos = ($tab === 'equipos') ? $estructuraModel->buscarUsuariosPa
                 el.classList.toggle('hidden', !match);
                 if (match) visibles++;
             });
+            const btnExp = document.getElementById('btnExportarExcelEquipos');
+            const txtExp = document.getElementById('txtExportarExcelEquipos');
+            if (btnExp) {
+                btnExp.href = raw ? ('?action=exportar_excel_equipos&q=' + encodeURIComponent(raw)) : '?action=exportar_excel_equipos';
+            }
+            if (txtExp) {
+                txtExp.textContent = 'Exportar Excel (' + visibles + ')';
+            }
         }
 
         function filtrarSubsectoresEquipo(sectorId, seleccionado = '') {
