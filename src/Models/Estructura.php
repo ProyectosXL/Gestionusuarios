@@ -551,9 +551,27 @@ class Estructura {
             ]
         ];
 
+        // Valores y Cobranzas 599: módulo hijo de FINAN (13). A diferencia de los anteriores, su id y su
+        // cantidad de permisos se resuelven por código (VALORES_COBRANZAS_599, lo crea
+        // finanzas/599/sql/599_permisos.sql). Si el módulo todavía no existe, el ítem se ve como uno común.
+        $subIdsFinanExtra = [];
+        if ($moduloId === 13) {
+            $sql599 = "SELECT m.id, (SELECT COUNT(*) FROM FP_PERMISOS p WHERE p.modulo_id = m.id) AS cant_permisos
+                       FROM FP_MODULOS m WHERE m.codigo = ?";
+            $stmt599 = sqlsrv_query($this->db, $sql599, ['VALORES_COBRANZAS_599']);
+            if ($stmt599 && ($r599 = sqlsrv_fetch_array($stmt599, SQLSRV_FETCH_ASSOC))) {
+                $mapaHijos['finan.item.valores_y_cobranzas_599'] = [
+                    'modulo_hijo_id' => (int)$r599['id'],
+                    'modulo_hijo_nombre' => 'Valores y Cobranzas 599',
+                    'modulo_hijo_cant_permisos' => (int)$r599['cant_permisos'],
+                ];
+                $subIdsFinanExtra[] = (int)$r599['id'];
+            }
+        }
+
         $hijosPermitidosRol = [];
         if (($moduloId === 12 || $moduloId === 13) && $rolId > 0) {
-            $subIds = ($moduloId === 12) ? '23' : '7, 20';
+            $subIds = ($moduloId === 12) ? '23' : implode(', ', array_merge([7, 20], $subIdsFinanExtra));
             $sqlH = "SELECT DISTINCT p.modulo_id 
                      FROM FP_ROL_PERMISO rp 
                      JOIN FP_PERMISOS p ON p.id = rp.permiso_id 
