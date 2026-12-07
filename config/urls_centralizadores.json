@@ -137,7 +137,7 @@
     "DIREC": {
         "direc.item.ventas_sucursales_facturacion_mensual": "/ppp/componentes/facturacion.php",
         "direc.item.ventas_sucursales_ventas_por_sucursal": "/ventas/",
-        "direc.item.ventas_sucursales_reporte_remitos_599": "/finanzas/599/reporteRemitos.php",
+        "direc.item.ventas_sucursales_reporte_remitos_599": "/finanzas/599/?tab=reporte",
         "direc.item.control_de_gestion_costo_de_ocupacion": "/administracion/impuestos/alquileres/costoOcupacion/",
         "direc.item.control_de_gestion_costo_de_personal": "/comercial/tableros/costoPersonal/",
         "direc.item.control_de_gestion_rentabilidad_por_rubro": "/administracion/contabilidad/rentabilidad_rubro/",
@@ -218,10 +218,7 @@
         "ecomm.item.gestion_operativa_y_proyectos_cobranzas_mayoristas": "/administracion/tesoreria/cobranzas/mayoristas.php?userName=%USER%"
     },
     "FINAN": {
-        "finan.item.valores_y_cobranzas_599_cheques_recibidos": "/finanzas/599/reportedecheques.php?userName=",
-        "finan.item.valores_y_cobranzas_599_detalle_de_remitos_599": "/finanzas/599/consultaderemitos.php?userName=",
-        "finan.item.valores_y_cobranzas_599_composicion_de_cobro": "/finanzas/599/composicionDeRemitos.php?userName=",
-        "finan.item.valores_y_cobranzas_599_rendicion_de_cobranzas": "/finanzas/599/valoresrendir.php?userName=",
+        "finan.item.valores_y_cobranzas_599": "/finanzas/599/",
         "finan.item.sistemas_y_reportes_financieros_cashflow": "/finanzas/cashflow/",
         "finan.item.sistemas_y_reportes_financieros_informe_economico": "/finanzas/informe_economico/"
     },
